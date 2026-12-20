@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.ViewModelProvider
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -16,7 +17,6 @@ import com.homestock.app.data.HomeStockRepository
 import com.homestock.app.notifications.ExpiryReminderScheduler
 import com.homestock.app.notifications.HomeStockNotifications
 import com.homestock.app.ui.HomeStockApp
-import com.homestock.app.ui.HomeStockTheme
 import com.homestock.app.ui.HomeStockViewModel
 
 class MainActivity : ComponentActivity() {
@@ -24,6 +24,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
 
         HomeStockNotifications(this).createChannels()
         ExpiryReminderScheduler.schedule(this)
@@ -53,28 +54,26 @@ class MainActivity : ComponentActivity() {
         homeStockViewModel.refreshStockNotifications()
 
         setContent {
-            HomeStockTheme {
-                HomeStockApp(
-                    viewModel = homeStockViewModel,
-                    onScanBarcode = { onResult ->
-                        GmsBarcodeScanning.getClient(this)
-                            .startScan()
-                            .addOnSuccessListener { barcode ->
-                                barcode.rawValue?.let(onResult)
-                            }
-                            .addOnCanceledListener {
-                                // کاربر اسکن را لغو کرده است.
-                            }
-                            .addOnFailureListener {
-                                Toast.makeText(
-                                    this,
-                                    "اسکن بارکد انجام نشد. دوباره تلاش کن.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                    }
-                )
-            }
+            HomeStockApp(
+                viewModel = homeStockViewModel,
+                onScanBarcode = { onResult ->
+                    GmsBarcodeScanning.getClient(this)
+                        .startScan()
+                        .addOnSuccessListener { barcode ->
+                            barcode.rawValue?.let(onResult)
+                        }
+                        .addOnCanceledListener {
+                            // Scan was cancelled.
+                        }
+                        .addOnFailureListener {
+                            Toast.makeText(
+                                this,
+                                "اسکن بارکد انجام نشد. دوباره تلاش کن.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                }
+            )
         }
     }
 
