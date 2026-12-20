@@ -269,7 +269,7 @@ class HomeStockRepository(
         dao.updateShoppingQuantity(id, quantity.coerceAtLeast(0.1))
     }
 
-    suspend fun completeShopping(id: Long, purchasedQuantity: Double, expiryDate: String?) {
+    suspend fun completeShopping(id: Long, purchasedQuantity: Double, expiryDate: String?): Boolean {
         val updated = try {
             database.withTransaction {
                 val shoppingItem = dao.getShoppingById(id) ?: return@withTransaction null
@@ -293,9 +293,10 @@ class HomeStockRepository(
                 refreshed
             }
         } catch (_: IncompleteShoppingPurchase) {
-            return
-        } ?: return
+            return false
+        } ?: return false
         notifications.notifyStockState(updated)
+        return true
     }
 
     private class IncompleteShoppingPurchase : RuntimeException()

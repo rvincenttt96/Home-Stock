@@ -29,7 +29,9 @@ data class HomeStockPalette(
     val onStock: Color,
     val warning: Color,
     val danger: Color,
+    val onDanger: Color,
     val divider: Color,
+    val selectedNav: Color,
     val darkTheme: Boolean
 )
 
@@ -46,7 +48,9 @@ fun lightPalette() = HomeStockPalette(
     onStock = Color(0xFFFFFFFF),
     warning = Color(0xFF8A5A12),
     danger = Color(0xFF9C2F2F),
+    onDanger = Color(0xFFFFFFFF),
     divider = Color(0xFF5C564E),
+    selectedNav = Color(0xFFD7E6DC),
     darkTheme = false
 )
 
@@ -59,7 +63,9 @@ fun darkPalette() = HomeStockPalette(
     onStock = Color(0xFF161410),
     warning = Color(0xFFE0B15A),
     danger = Color(0xFFE08A84),
+    onDanger = Color(0xFF161410),
     divider = Color(0xFFC9D2CB),
+    selectedNav = Color(0xFF2C3A32),
     darkTheme = true
 )
 

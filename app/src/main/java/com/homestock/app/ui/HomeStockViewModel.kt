@@ -90,6 +90,9 @@ class HomeStockViewModel(
     private val _saveMessage = MutableStateFlow<String?>(null)
     val saveMessage: StateFlow<String?> = _saveMessage.asStateFlow()
 
+    private val _shoppingMessage = MutableStateFlow<String?>(null)
+    val shoppingMessage: StateFlow<String?> = _shoppingMessage.asStateFlow()
+
     fun retryLoad() {
         _loadError.value = null
         _inventoryReady.value = false
@@ -148,8 +151,24 @@ class HomeStockViewModel(
         viewModelScope.launch { repository.updateShoppingQuantity(id, quantity) }
     }
 
-    fun completeShopping(id: Long, purchasedQuantity: Double, expiryDate: String?) {
-        viewModelScope.launch { repository.completeShopping(id, purchasedQuantity, expiryDate) }
+    fun completeShopping(
+        id: Long,
+        purchasedQuantity: Double,
+        expiryDate: String?,
+        onSaved: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            if (repository.completeShopping(id, purchasedQuantity, expiryDate)) {
+                _shoppingMessage.value = null
+                onSaved()
+            } else {
+                _shoppingMessage.value = "ثبت خرید انجام نشد. ردیف خرید سر جایش ماند."
+            }
+        }
+    }
+
+    fun clearShoppingMessage() {
+        _shoppingMessage.value = null
     }
 
     fun removeShopping(id: Long) {

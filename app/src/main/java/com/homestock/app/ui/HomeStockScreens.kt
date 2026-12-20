@@ -573,7 +573,7 @@ fun ReportsScreen(
                             },
                             enabled = selectedIds.isNotEmpty(),
                             containerColor = palette.danger,
-                            contentColor = if (palette.darkTheme) palette.paper else palette.surface
+                            contentColor = palette.onDanger
                         )
                     } else {
                         if (logs.isNotEmpty()) {

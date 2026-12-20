@@ -90,7 +90,7 @@ fun ConfirmDialog(
                 label = confirmLabel,
                 onClick = onConfirm,
                 containerColor = palette.danger,
-                contentColor = if (palette.darkTheme) palette.paper else palette.surface
+                contentColor = palette.onDanger
             )
         },
         dismissButton = {
@@ -235,6 +235,7 @@ fun InventoryDialog(
                         label = { Text("موجودی") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
+                        isError = parseQuantity(quantity) == null,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
                         colors = fieldColors(),
                         modifier = Modifier.weight(1f)
@@ -255,6 +256,7 @@ fun InventoryDialog(
                     label = { Text("حداقل موجودی برای هشدار") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
+                    isError = parseQuantity(minQuantity) == null,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
                     colors = fieldColors(),
                     modifier = Modifier.fillMaxWidth()
@@ -303,27 +305,29 @@ fun InventoryDialog(
             PrimaryActionButton(
                 label = if (item == null) "ثبت کالا" else "ذخیره تغییرات",
                 onClick = {
-                    val qty = quantity.replace(',', '.').toDoubleOrNull() ?: 0.0
-                    val min = minQuantity.replace(',', '.').toDoubleOrNull() ?: 1.0
+                    val qty = parseQuantity(quantity) ?: return@PrimaryActionButton
+                    val min = parseQuantity(minQuantity) ?: return@PrimaryActionButton
                     onSave(
                         InventoryItemEntity(
                             id = item?.id ?: 0,
                             name = name.trim(),
                             barcode = barcode.trim().ifBlank { null },
-                            quantity = qty.coerceAtLeast(0.0),
+                            quantity = qty,
                             unit = unit.trim().ifBlank { "عدد" },
-                            minQuantity = min.coerceAtLeast(0.0),
+                            minQuantity = min,
                             autoAddToShopping = autoAdd,
                             expiryDate = if (item == null) expiryDate.trim().ifBlank { null } else null
                         )
                     )
                 },
                 enabled = name.isNotBlank() &&
+                    parseQuantity(quantity) != null &&
+                    parseQuantity(minQuantity) != null &&
                     (item != null || expiryDate.isBlank() || isValidIsoDate(expiryDate))
             )
         },
         dismissButton = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(horizontalAlignment = Alignment.End) {
                 if (item != null) {
                     DangerTextButton(label = "حذف کالا", onClick = { onDelete(item) })
                 }
@@ -343,6 +347,7 @@ fun InventoryDialog(
 fun PurchaseBatchDialog(
     title: String,
     initialQuantity: String,
+    errorMessage: String? = null,
     onDismiss: () -> Unit,
     onSave: (Double, String?) -> Unit
 ) {
@@ -386,16 +391,23 @@ fun PurchaseBatchDialog(
                     color = palette.secondaryText,
                     style = MaterialTheme.typography.bodySmall
                 )
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        errorMessage,
+                        color = palette.danger,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
             }
         },
         confirmButton = {
             PrimaryActionButton(
                 label = "ثبت خرید",
                 onClick = {
-                    val amount = quantity.replace(',', '.').toDoubleOrNull() ?: 0.0
+                    val amount = parseQuantity(quantity) ?: return@PrimaryActionButton
                     onSave(amount, expiryDate.trim().ifBlank { null })
                 },
-                enabled = (quantity.replace(',', '.').toDoubleOrNull() ?: 0.0) > 0.0 &&
+                enabled = (parseQuantity(quantity) ?: 0.0) > 0.0 &&
                     (expiryDate.isBlank() || isValidIsoDate(expiryDate))
             )
         },
@@ -504,13 +516,15 @@ fun ManualShoppingDialog(
             PrimaryActionButton(
                 label = "افزودن به خرید",
                 onClick = {
+                    val amount = parseQuantity(quantity) ?: return@PrimaryActionButton
+                    if (amount <= 0.0) return@PrimaryActionButton
                     onSave(
                         name.trim(),
-                        quantity.replace(',', '.').toDoubleOrNull() ?: 1.0,
+                        amount,
                         unit.trim().ifBlank { "عدد" }
                     )
                 },
-                enabled = name.isNotBlank()
+                enabled = name.isNotBlank() && (parseQuantity(quantity) ?: 0.0) > 0.0
             )
         },
         dismissButton = { QuietTextButton(label = "انصراف", onClick = onDismiss) }

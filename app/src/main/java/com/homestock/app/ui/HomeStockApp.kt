@@ -2,10 +2,12 @@ package com.homestock.app.ui
 
 import android.app.TimePickerDialog
 import android.content.Context
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
@@ -81,6 +83,7 @@ private fun HomeStockShell(
     val batches by viewModel.batches.collectAsStateWithLifecycle()
     val lookupResult by viewModel.lookupResult.collectAsStateWithLifecycle()
     val saveMessage by viewModel.saveMessage.collectAsStateWithLifecycle()
+    val shoppingMessage by viewModel.shoppingMessage.collectAsStateWithLifecycle()
     val inventoryReady by viewModel.inventoryReady.collectAsStateWithLifecycle()
     val shoppingReady by viewModel.shoppingReady.collectAsStateWithLifecycle()
     val logsReady by viewModel.logsReady.collectAsStateWithLifecycle()
@@ -193,10 +196,14 @@ private fun HomeStockShell(
                         selected = selectedTab == HomeTab.SHOPPING,
                         onClick = { selectedTabName = HomeTab.SHOPPING.name },
                         icon = {
-                            if (shopping.isNotEmpty()) {
-                                Badge { Text(shopping.size.toString()) }
+                            Box {
+                                Icon(Icons.Default.ShoppingCart, contentDescription = "خرید")
+                                if (shopping.isNotEmpty()) {
+                                    Badge(modifier = Modifier.align(Alignment.TopEnd)) {
+                                        Text(shopping.size.toString())
+                                    }
+                                }
                             }
-                            Icon(Icons.Default.ShoppingCart, contentDescription = "خرید")
                         },
                         label = { Text("خرید") },
                         colors = navColors()
@@ -423,10 +430,15 @@ private fun HomeStockShell(
             PurchaseBatchDialog(
                 title = "ثبت خرید ${completingShopping.name}",
                 initialQuantity = formatQuantity(completingShopping.quantity),
-                onDismiss = { completingShoppingId = 0L },
-                onSave = { quantity, expiryDate ->
-                    viewModel.completeShopping(completingShopping.id, quantity, expiryDate)
+                errorMessage = shoppingMessage,
+                onDismiss = {
                     completingShoppingId = 0L
+                    viewModel.clearShoppingMessage()
+                },
+                onSave = { quantity, expiryDate ->
+                    viewModel.completeShopping(completingShopping.id, quantity, expiryDate) {
+                        completingShoppingId = 0L
+                    }
                 }
             )
         }
@@ -458,7 +470,7 @@ private fun HomeStockShell(
 private fun navColors() = NavigationBarItemDefaults.colors(
     selectedIconColor = LocalHomeStockPalette.current.stock,
     selectedTextColor = LocalHomeStockPalette.current.stock,
-    indicatorColor = LocalHomeStockPalette.current.paper,
+    indicatorColor = LocalHomeStockPalette.current.selectedNav,
     unselectedIconColor = LocalHomeStockPalette.current.secondaryText,
     unselectedTextColor = LocalHomeStockPalette.current.secondaryText
 )
