@@ -1,10 +1,10 @@
 <resources>
-    <style name="Theme.HomeStock" parent="android:style/Theme.Material.NoActionBar">
+    <style name="Theme.HomeStock" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:statusBarColor">#0B0F0E</item>
-        <item name="android:navigationBarColor">#0B0F0E</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:windowBackground">#0B0F0E</item>
+        <item name="android:windowBackground">#F6F3EC</item>
     </style>
 </resources>

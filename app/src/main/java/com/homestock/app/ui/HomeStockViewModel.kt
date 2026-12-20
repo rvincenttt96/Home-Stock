@@ -1,4 +1,3 @@
-
 package com.homestock.app.ui
 
 import androidx.lifecycle.ViewModel
@@ -8,28 +7,82 @@ import com.homestock.app.data.HomeStockRepository
 import com.homestock.app.data.InventoryItemEntity
 import com.homestock.app.data.InventorySaveResult
 import com.homestock.app.data.ProductLookupResult
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class HomeStockViewModel(
     private val repository: HomeStockRepository
 ) : ViewModel() {
-    val inventory = repository.observeInventory().stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()
-    )
-    val shopping = repository.observeShopping().stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()
-    )
-    val activityLogs = repository.observeActivityLogs().stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()
-    )
-    val batches = repository.observeBatches().stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()
-    )
+    private val loadGeneration = MutableStateFlow(0)
+
+    private val _inventoryReady = MutableStateFlow(false)
+    val inventoryReady: StateFlow<Boolean> = _inventoryReady.asStateFlow()
+
+    private val _shoppingReady = MutableStateFlow(false)
+    val shoppingReady: StateFlow<Boolean> = _shoppingReady.asStateFlow()
+
+    private val _logsReady = MutableStateFlow(false)
+    val logsReady: StateFlow<Boolean> = _logsReady.asStateFlow()
+
+    private val _batchesReady = MutableStateFlow(false)
+    val batchesReady: StateFlow<Boolean> = _batchesReady.asStateFlow()
+
+    private val _loadError = MutableStateFlow<String?>(null)
+    val loadError: StateFlow<String?> = _loadError.asStateFlow()
+
+    val inventory = loadGeneration.flatMapLatest {
+        repository.observeInventory()
+            .onEach {
+                _inventoryReady.value = true
+                if (_loadError.value != null && _shoppingReady.value && _logsReady.value) {
+                    _loadError.value = null
+                }
+            }
+            .catch {
+                _inventoryReady.value = true
+                _loadError.value = "خواندن انبار انجام نشد. دوباره تلاش کن."
+                emit(emptyList())
+            }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val shopping = loadGeneration.flatMapLatest {
+        repository.observeShopping()
+            .onEach { _shoppingReady.value = true }
+            .catch {
+                _shoppingReady.value = true
+                _loadError.value = "خواندن لیست خرید انجام نشد. دوباره تلاش کن."
+                emit(emptyList())
+            }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val activityLogs = loadGeneration.flatMapLatest {
+        repository.observeActivityLogs()
+            .onEach { _logsReady.value = true }
+            .catch {
+                _logsReady.value = true
+                _loadError.value = "خواندن گزارش انجام نشد. دوباره تلاش کن."
+                emit(emptyList())
+            }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val batches = loadGeneration.flatMapLatest {
+        repository.observeBatches()
+            .onEach { _batchesReady.value = true }
+            .catch {
+                _batchesReady.value = true
+                _loadError.value = "خواندن نوبت‌های خرید انجام نشد. دوباره تلاش کن."
+                emit(emptyList())
+            }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _lookupResult = MutableStateFlow<ProductLookupResult?>(null)
     val lookupResult: StateFlow<ProductLookupResult?> = _lookupResult.asStateFlow()
@@ -37,13 +90,22 @@ class HomeStockViewModel(
     private val _saveMessage = MutableStateFlow<String?>(null)
     val saveMessage: StateFlow<String?> = _saveMessage.asStateFlow()
 
+    fun retryLoad() {
+        _loadError.value = null
+        _inventoryReady.value = false
+        _shoppingReady.value = false
+        _logsReady.value = false
+        _batchesReady.value = false
+        loadGeneration.value = loadGeneration.value + 1
+    }
+
     fun refreshStockNotifications() {
         viewModelScope.launch { repository.refreshStockNotifications() }
     }
 
     fun saveInventory(item: InventoryItemEntity, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
-            when (val result = repository.saveInventory(item)) {
+            when (repository.saveInventory(item)) {
                 InventorySaveResult.Saved -> {
                     _saveMessage.value = null
                     onSaved()
