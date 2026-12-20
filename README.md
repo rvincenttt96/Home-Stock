@@ -12,6 +12,8 @@
 ./gradlew assembleDebug
 ```
 
-فایل نصب در `app/build/outputs/apk/debug/app-debug.apk` ساخته می‌شود. برای اجرا، گوشی یا شبیه‌ساز را وصل کن و پروژه را از Android Studio باز کن.
+فایل نصب آماده در `releases/home-stock-1.0.0-debug.apk` است. همین فایل را روی گوشی نصب کن.
+
+اگر خودت ساختی، خروجی در `app/build/outputs/apk/debug/app-debug.apk` است. برای اجرا، گوشی یا شبیه‌ساز را وصل کن و پروژه را از Android Studio باز کن.
 
 شناسه برنامه: `com.homestock.app`

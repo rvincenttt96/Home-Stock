@@ -59,7 +59,9 @@
 ./gradlew assembleDebug
 ```
 
-خروجی در `app/build/outputs/apk/debug/app-debug.apk` ساخته می‌شود.
+فایل نصب آماده در `releases/home-stock-1.0.0-debug.apk` قرار دارد. همین فایل را دانلود و روی گوشی نصب کن.
+
+اگر خودت ساختی، خروجی در `app/build/outputs/apk/debug/app-debug.apk` است.
 
 تم روشن پیش‌فرض است. تم تیره از تنظیمات برنامه روشن می‌شود.
 
