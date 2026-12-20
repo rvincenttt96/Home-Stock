@@ -66,124 +66,138 @@ class HomeStockRepository(
      * Editing an existing product: reconcile total quantity against its existing batches.
      */
     suspend fun saveInventory(item: InventoryItemEntity): InventorySaveResult {
-        val barcode = item.barcode?.trim()?.takeIf { it.isNotBlank() }
-        val normalized = item.copy(barcode = barcode, name = item.name.trim())
-        val saved = database.withTransaction {
-            if (normalized.id == 0L) {
-                val existingByBarcode = barcode?.let { dao.getInventoryByBarcode(it) }
-                if (existingByBarcode != null) {
-                    val metadata = existingByBarcode.copy(
-                        name = normalized.name.ifBlank { existingByBarcode.name },
-                        barcode = barcode,
-                        unit = normalized.unit,
-                        minQuantity = normalized.minQuantity,
-                        autoAddToShopping = normalized.autoAddToShopping,
-                        updatedAt = System.currentTimeMillis()
-                    )
-                    dao.upsertInventory(metadata)
-                    rewriteBatchUnits(existingByBarcode.id, normalized.unit)
-                    if (normalized.quantity > 0.0) {
-                        dao.upsertBatch(
-                            StockBatchEntity(
-                                inventoryItemId = existingByBarcode.id,
-                                quantity = normalized.quantity,
-                                unit = normalized.unit,
-                                expiryDate = normalized.expiryDate?.takeIf { it.isNotBlank() }
-                            )
-                        )
-                        recordActivity(
-                            existingByBarcode.id, metadata.name, "PURCHASE",
-                            normalized.quantity, normalized.unit, "ثبت نوبت خرید جدید"
-                        )
-                    }
-                    val total = dao.getBatchesForItem(existingByBarcode.id).sumOf { it.quantity }
-                    val refreshed = metadata.copy(quantity = total, expiryDate = null)
-                    dao.upsertInventory(refreshed)
-                    syncAutoShopping(refreshed)
-                    return@withTransaction refreshed
-                }
-
-                val cleanItem = normalized.copy(expiryDate = null, updatedAt = System.currentTimeMillis())
-                val id = dao.upsertInventory(cleanItem)
-                if (normalized.quantity > 0.0) {
-                    dao.upsertBatch(
-                        StockBatchEntity(
-                            inventoryItemId = id,
-                            quantity = normalized.quantity,
-                            unit = normalized.unit,
-                            expiryDate = normalized.expiryDate?.takeIf { it.isNotBlank() }
-                        )
-                    )
-                    recordActivity(id, normalized.name, "PURCHASE", normalized.quantity, normalized.unit, "موجودی اولیه")
-                }
-                val created = dao.getInventoryById(id) ?: cleanItem.copy(id = id)
-                syncAutoShopping(created)
-                return@withTransaction created
-            }
-
-            val existing = dao.getInventoryById(normalized.id) ?: return@withTransaction null
-            if (barcode != null) {
-                val owner = dao.getInventoryByBarcode(barcode)
-                if (owner != null && owner.id != existing.id) {
-                    return@withTransaction InventorySaveResult.BarcodeTaken(barcode)
-                }
-            }
-
-            val quantityDelta = normalized.quantity - existing.quantity
-            val metadata = normalized.copy(
-                expiryDate = null,
-                updatedAt = System.currentTimeMillis()
-            )
-            dao.upsertInventory(metadata)
-            rewriteBatchUnits(normalized.id, normalized.unit)
-            synchronizeBatchTotal(normalized.id, normalized.quantity, normalized.unit)
-            if (kotlin.math.abs(quantityDelta) >= 0.000001) {
-                recordActivity(
-                    normalized.id, normalized.name, "ADJUSTMENT", quantityDelta, normalized.unit,
-                    "اصلاح دستی مقدار موجودی"
-                )
-            }
-
-            val total = dao.getBatchesForItem(normalized.id).sumOf { it.quantity }
-            val refreshed = metadata.copy(quantity = total)
-            dao.upsertInventory(refreshed)
-            syncAutoShopping(refreshed)
-            refreshed
-        }
-
-        return when (saved) {
-            null -> InventorySaveResult.MissingItem
-            is InventorySaveResult.BarcodeTaken -> saved
-            is InventoryItemEntity -> {
-                notifications.notifyStockState(saved)
+        val outcome = database.withTransaction { persistInventory(item) }
+        return when (outcome) {
+            is PersistInventoryResult.Saved -> {
+                notifications.notifyStockState(outcome.item)
                 InventorySaveResult.Saved
             }
-            else -> InventorySaveResult.Saved
+            is PersistInventoryResult.BarcodeTaken -> InventorySaveResult.BarcodeTaken(outcome.barcode)
+            PersistInventoryResult.Missing -> InventorySaveResult.MissingItem
         }
     }
 
     suspend fun addPurchaseBatch(itemId: Long, quantity: Double, expiryDate: String?) {
         val updated = database.withTransaction {
-            val item = dao.getInventoryById(itemId) ?: return@withTransaction null
-            val amount = quantity.coerceAtLeast(0.0)
-            if (amount <= 0.0) return@withTransaction null
-
-            dao.upsertBatch(
-                StockBatchEntity(
-                    inventoryItemId = itemId,
-                    quantity = amount,
-                    unit = item.unit,
-                    expiryDate = expiryDate?.trim()?.takeIf { it.isNotBlank() }
-                )
-            )
-            val total = dao.getBatchesForItem(itemId).sumOf { it.quantity }
-            val refreshed = item.copy(quantity = total, updatedAt = System.currentTimeMillis())
-            dao.upsertInventory(refreshed)
-            recordActivity(itemId, item.name, "PURCHASE", amount, item.unit, "ثبت نوبت خرید جدید")
-            syncAutoShopping(refreshed)
-            refreshed
+            applyPurchaseBatch(itemId, quantity, expiryDate)
         } ?: return
         notifications.notifyStockState(updated)
+    }
+
+    private sealed class PersistInventoryResult {
+        data class Saved(val item: InventoryItemEntity) : PersistInventoryResult()
+        data class BarcodeTaken(val barcode: String) : PersistInventoryResult()
+        data object Missing : PersistInventoryResult()
+    }
+
+    private suspend fun persistInventory(item: InventoryItemEntity): PersistInventoryResult {
+        val barcode = item.barcode?.trim()?.takeIf { it.isNotBlank() }
+        val normalized = item.copy(barcode = barcode, name = item.name.trim())
+        if (normalized.id == 0L) {
+            val existingByBarcode = barcode?.let { dao.getInventoryByBarcode(it) }
+            if (existingByBarcode != null) {
+                val metadata = existingByBarcode.copy(
+                    name = normalized.name.ifBlank { existingByBarcode.name },
+                    barcode = barcode,
+                    unit = normalized.unit,
+                    minQuantity = normalized.minQuantity,
+                    autoAddToShopping = normalized.autoAddToShopping,
+                    updatedAt = System.currentTimeMillis()
+                )
+                dao.upsertInventory(metadata)
+                rewriteBatchUnits(existingByBarcode.id, normalized.unit)
+                if (normalized.quantity > 0.0) {
+                    dao.upsertBatch(
+                        StockBatchEntity(
+                            inventoryItemId = existingByBarcode.id,
+                            quantity = normalized.quantity,
+                            unit = normalized.unit,
+                            expiryDate = normalized.expiryDate?.takeIf { it.isNotBlank() }
+                        )
+                    )
+                    recordActivity(
+                        existingByBarcode.id, metadata.name, "PURCHASE",
+                        normalized.quantity, normalized.unit, "ثبت نوبت خرید جدید"
+                    )
+                }
+                val total = dao.getBatchesForItem(existingByBarcode.id).sumOf { it.quantity }
+                val refreshed = metadata.copy(quantity = total, expiryDate = null)
+                dao.upsertInventory(refreshed)
+                syncAutoShopping(refreshed)
+                return PersistInventoryResult.Saved(refreshed)
+            }
+
+            val cleanItem = normalized.copy(expiryDate = null, updatedAt = System.currentTimeMillis())
+            val id = dao.upsertInventory(cleanItem)
+            if (normalized.quantity > 0.0) {
+                dao.upsertBatch(
+                    StockBatchEntity(
+                        inventoryItemId = id,
+                        quantity = normalized.quantity,
+                        unit = normalized.unit,
+                        expiryDate = normalized.expiryDate?.takeIf { it.isNotBlank() }
+                    )
+                )
+                recordActivity(id, normalized.name, "PURCHASE", normalized.quantity, normalized.unit, "موجودی اولیه")
+            }
+            val created = dao.getInventoryById(id) ?: cleanItem.copy(id = id)
+            syncAutoShopping(created)
+            return PersistInventoryResult.Saved(created)
+        }
+
+        val existing = dao.getInventoryById(normalized.id) ?: return PersistInventoryResult.Missing
+        if (barcode != null) {
+            val owner = dao.getInventoryByBarcode(barcode)
+            if (owner != null && owner.id != existing.id) {
+                return PersistInventoryResult.BarcodeTaken(barcode)
+            }
+        }
+
+        val quantityDelta = normalized.quantity - existing.quantity
+        val metadata = normalized.copy(
+            expiryDate = null,
+            updatedAt = System.currentTimeMillis()
+        )
+        dao.upsertInventory(metadata)
+        rewriteBatchUnits(normalized.id, normalized.unit)
+        synchronizeBatchTotal(normalized.id, normalized.quantity, normalized.unit)
+        if (kotlin.math.abs(quantityDelta) >= 0.000001) {
+            recordActivity(
+                normalized.id, normalized.name, "ADJUSTMENT", quantityDelta, normalized.unit,
+                "اصلاح دستی مقدار موجودی"
+            )
+        }
+
+        val total = dao.getBatchesForItem(normalized.id).sumOf { it.quantity }
+        val refreshed = metadata.copy(quantity = total)
+        dao.upsertInventory(refreshed)
+        syncAutoShopping(refreshed)
+        return PersistInventoryResult.Saved(refreshed)
+    }
+
+    private suspend fun applyPurchaseBatch(
+        itemId: Long,
+        quantity: Double,
+        expiryDate: String?
+    ): InventoryItemEntity? {
+        val item = dao.getInventoryById(itemId) ?: return null
+        val amount = quantity.coerceAtLeast(0.0)
+        if (amount <= 0.0) return null
+
+        dao.upsertBatch(
+            StockBatchEntity(
+                inventoryItemId = itemId,
+                quantity = amount,
+                unit = item.unit,
+                expiryDate = expiryDate?.trim()?.takeIf { it.isNotBlank() }
+            )
+        )
+        val total = dao.getBatchesForItem(itemId).sumOf { it.quantity }
+        val refreshed = item.copy(quantity = total, updatedAt = System.currentTimeMillis())
+        dao.upsertInventory(refreshed)
+        recordActivity(itemId, item.name, "PURCHASE", amount, item.unit, "ثبت نوبت خرید جدید")
+        syncAutoShopping(refreshed)
+        return refreshed
     }
 
     suspend fun updateBatchExpiry(batchId: Long, expiryDate: String?): Boolean {
@@ -256,15 +270,35 @@ class HomeStockRepository(
     }
 
     suspend fun completeShopping(id: Long, purchasedQuantity: Double, expiryDate: String?) {
-        val shoppingItem = dao.getShoppingById(id) ?: return
-        val itemId = shoppingItem.sourceInventoryId ?: receiveUnlinkedPurchase(shoppingItem, purchasedQuantity, expiryDate)
-        if (shoppingItem.sourceInventoryId != null) {
-            addPurchaseBatch(shoppingItem.sourceInventoryId, purchasedQuantity, expiryDate)
-        }
-        dao.deleteShopping(id)
-        // A purchase that leaves the item at or under its minimum must put the row back.
-        itemId?.let { dao.getInventoryById(it) }?.let { syncAutoShopping(it) }
+        val updated = try {
+            database.withTransaction {
+                val shoppingItem = dao.getShoppingById(id) ?: return@withTransaction null
+                val amount = purchasedQuantity.coerceAtLeast(0.0)
+                if (amount <= 0.0) return@withTransaction null
+
+                val itemId = shoppingItem.sourceInventoryId
+                    ?: receiveUnlinkedPurchase(shoppingItem, amount, expiryDate)
+                    ?: return@withTransaction null
+
+                if (shoppingItem.sourceInventoryId != null) {
+                    applyPurchaseBatch(itemId, amount, expiryDate)
+                        ?: return@withTransaction null
+                }
+
+                dao.deleteShopping(id)
+                val refreshed = dao.getInventoryById(itemId)
+                    ?: throw IncompleteShoppingPurchase()
+                // A purchase that leaves the item at or under its minimum must put the row back.
+                syncAutoShopping(refreshed)
+                refreshed
+            }
+        } catch (_: IncompleteShoppingPurchase) {
+            return
+        } ?: return
+        notifications.notifyStockState(updated)
     }
+
+    private class IncompleteShoppingPurchase : RuntimeException()
 
     private suspend fun receiveUnlinkedPurchase(
         shoppingItem: ShoppingItemEntity,
@@ -277,7 +311,7 @@ class HomeStockRepository(
             it.name.equals(shoppingItem.name.trim(), ignoreCase = true)
         }
         if (match != null) {
-            addPurchaseBatch(match.id, amount, expiryDate)
+            applyPurchaseBatch(match.id, amount, expiryDate) ?: return null
             return match.id
         }
         val created = InventoryItemEntity(
@@ -288,11 +322,9 @@ class HomeStockRepository(
             autoAddToShopping = true,
             expiryDate = expiryDate
         )
-        return when (saveInventory(created)) {
-            InventorySaveResult.Saved -> dao.getAllInventoryOnce()
-                .firstOrNull { it.name.equals(created.name, ignoreCase = true) && it.barcode == null }
-                ?.id
-            else -> null
+        return when (val outcome = persistInventory(created)) {
+            is PersistInventoryResult.Saved -> outcome.item.id
+            else -> throw IncompleteShoppingPurchase()
         }
     }
 
